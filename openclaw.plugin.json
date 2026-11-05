@@ -1,6 +1,6 @@
 {
   "id": "compliance-aiops",
-  "name": "Compliance AIops",
+  "name": "AIops Audit Evidence & OSCAL",
   "description": "Compliance evidence from AIops audit trails: HIPAA/PCI/SOC2/GDPR, OSCAL export, 19 tools.",
   "skills": [
     "./skills"
