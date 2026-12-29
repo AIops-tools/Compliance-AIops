@@ -1,5 +1,13 @@
 # Verification — compliance-aiops
 
+## Response integrity — v0.15.4 (2026-12-29)
+
+Track read failures per SQLite query through events, reports, bundles and exports. Preserve usable evidence from other sources. Failed reads cannot attest to a contiguous or empty history.
+
+Local regressions in `tests/test_response_integrity.py` exercise real SQLite fixtures. No new live deployment verification is claimed. These checks cover the tested paths and do not validate every upstream response schema.
+
+References include [Python SQLite read-only URI](https://docs.python.org/3/library/sqlite3.html#how-to-work-with-sqlite-uris). The decision to require data for a JSON read is a client contract.
+
 `compliance-aiops` is unusual in this product line: it is **not a platform
 wrapper**. It has no external API, no network calls, and no platform
 credentials. Its only inputs are on-disk `audit.db` files, opened **read-only**.

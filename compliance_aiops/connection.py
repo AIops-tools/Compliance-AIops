@@ -8,13 +8,15 @@ DB — evidence is derived, the originals are left untouched.
 
 Resilient: a missing, locked, or corrupt source is skipped with a warning rather
 than failing the whole query (an auditor still gets evidence from the readable
-sources, plus a clear note that one was unreadable via ``sources_status``).
+sources). Failures travel with the actual query. No readable source is an error.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 from compliance_aiops.config import AppConfig, AuditSource, load_config
@@ -34,9 +36,17 @@ class ComplianceError(Exception):
 
 def _connect_ro(path: str) -> sqlite3.Connection:
     """Open a SQLite DB strictly read-only (never creates or writes)."""
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+    conn = sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True, timeout=5.0)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+class AuditRows(list[dict]):
+    """Failures belong to this scan only, even when a reader is shared."""
+
+    def __init__(self, rows: list[dict], failed: list[str]) -> None:
+        super().__init__(rows)
+        self.failed_sources = tuple(failed)
 
 
 class AuditReader:
@@ -51,24 +61,10 @@ class AuditReader:
 
     def _query_one(self, source: AuditSource, where: str, values: list[Any],
                    limit: int) -> list[dict]:
-        if not source.exists:
-            _log.warning("Audit source '%s' missing at %s", source.name, source.path)
-            return []
-        try:
-            conn = _connect_ro(str(source.path))
-        except sqlite3.Error as exc:
-            _log.warning("Cannot open audit source '%s': %s", source.name, exc)
-            return []
-        try:
-            # `where` is built only from hardcoded "col = ?" fragments below; every
-            # user value is a bound parameter. No user text is interpolated.
-            sql = f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ?"  # nosec B608
+        # Only hardcoded predicates are interpolated. User values are bound.
+        sql = f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ?"  # nosec B608
+        with closing(_connect_ro(str(source.path))) as conn:
             rows = conn.execute(sql, [*values, limit]).fetchall()
-        except sqlite3.Error as exc:
-            _log.warning("Query failed on source '%s': %s", source.name, exc)
-            return []
-        finally:
-            conn.close()
         out = []
         for r in rows:
             row = dict(r)
@@ -116,27 +112,32 @@ class AuditReader:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
         selected = [s for s in self._sources if source is None or s.name == source]
+        if not selected:
+            raise ComplianceError("No matching audit source. Check the configured sources.")
+        failed: list[str] = []
         rows: list[dict] = []
-        for src_ in selected:
-            rows.extend(self._query_one(src_, where, values, limit))
+        for src in selected:
+            try:
+                rows.extend(self._query_one(src, where, values, limit))
+            except (sqlite3.Error, OSError) as exc:
+                _log.warning("Cannot read audit source %s (%s)", src.name, type(exc).__name__)
+                failed.append(src.name)
+        if len(failed) == len(selected):
+            raise ComplianceError("No readable audit source. Check source paths and schema.")
         rows.sort(key=lambda r: r.get("ts", ""), reverse=True)
-        return rows[:limit]
+        return AuditRows(rows[:limit], failed)
 
     def ordered_ids(self, source: str) -> list[int]:
-        """Return a source's audit-row ids in ascending order (for gap detection)."""
-        src_ = next((s for s in self._sources if s.name == source), None)
-        if src_ is None or not src_.exists:
-            return []
+        """Read id evidence independently. A failed read cannot prove continuity."""
+        src = next((s for s in self._sources if s.name == source), None)
+        if src is None:
+            raise ComplianceError("Unknown audit source.")
         try:
-            conn = _connect_ro(str(src_.path))
-        except sqlite3.Error:
-            return []
-        try:
-            return [int(r["id"]) for r in conn.execute("SELECT id FROM audit_log ORDER BY id")]
-        except sqlite3.Error:
-            return []
-        finally:
-            conn.close()
+            with closing(_connect_ro(str(src.path))) as conn:
+                ids = conn.execute("SELECT id FROM audit_log ORDER BY id")
+                return [int(row["id"]) for row in ids]
+        except (sqlite3.Error, OSError, TypeError, ValueError) as exc:
+            raise ComplianceError("Cannot read audit row ids. Continuity is unknown.") from exc
 
     def sources_status(self) -> list[dict]:
         """Per-source readability + row count (for doctor / list_sources)."""
@@ -145,11 +146,10 @@ class AuditReader:
             readable, count = False, None
             if s.exists:
                 try:
-                    conn = _connect_ro(str(s.path))
-                    count = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
-                    conn.close()
+                    with closing(_connect_ro(str(s.path))) as conn:
+                        count = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
                     readable = True
-                except sqlite3.Error:
+                except (sqlite3.Error, OSError):
                     readable = False
             out.append({"name": s.name, "path": str(s.path), "exists": s.exists,
                         "readable": readable, "rowCount": count,

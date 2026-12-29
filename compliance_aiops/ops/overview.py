@@ -20,11 +20,15 @@ def posture_overview(reader: Any, since: str | None = None,
     sources = reader.sources_status()
     readable = sum(1 for s in sources if s.get("readable"))
 
+    failed = {s["name"] for s in sources if not s.get("readable")}
     frameworks: list[dict] = []
     for f in fw.FRAMEWORKS:
         try:
             cov = controls_ops.coverage_summary(reader, f, since, until)
+            failed.update(cov["failedSources"])
             frameworks.append({
+                "sourcesComplete": cov["sourcesComplete"],
+                "scanTruncated": cov["scanTruncated"],
                 "framework": f, "title": fw.FRAMEWORK_TITLES[f],
                 "covered": cov["controlsCovered"], "total": cov["controlsTotal"],
             })
@@ -32,6 +36,8 @@ def posture_overview(reader: Any, since: str | None = None,
             errors.append(f"{f}: {str(exc)[:120]}")
 
     return {
+        "sourcesComplete": not errors and not failed and bool(sources),
+        "failedSources": sorted(failed),
         "auditSources": len(sources),
         "readableSources": readable,
         "period": {"since": since, "until": until},

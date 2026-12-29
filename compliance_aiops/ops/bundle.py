@@ -25,7 +25,7 @@ from compliance_aiops import __version__, frameworks, hashchain, oscal
 from compliance_aiops.config import AppConfig
 from compliance_aiops.ops import controls as controls_ops
 from compliance_aiops.ops import reports as reports_ops
-from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan
+from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan, source_status
 from compliance_aiops.secretstore import MASTER_PASSWORD_ENV
 
 _SCHEMA_VERSION = 1
@@ -58,7 +58,7 @@ def resolve_period(period: str | None) -> tuple[str | None, str | None]:
 
 
 def _ordered_events(reader: Any, since: str | None,
-                    until: str | None) -> tuple[list[dict], bool]:
+                    until: str | None) -> tuple[list[dict], bool, dict]:
     """Bundle records in deterministic (ts, id) order, plus a scan-cap flag.
 
     A sealed bundle that silently omitted rows beyond the scan cap would present
@@ -66,7 +66,8 @@ def _ordered_events(reader: Any, since: str | None,
     never have. The flag is recorded in the seal so a verifier sees it too.
     """
     rows, truncated = scan(reader, since=since, until=until)
-    return sorted(rows, key=lambda r: (r.get("ts", ""), r.get("id", 0))), truncated
+    ordered = sorted(rows, key=lambda r: (r.get("ts", ""), r.get("id", 0)))
+    return ordered, truncated, source_status(rows)
 
 
 def _source_manifest(reader: Any) -> list[dict]:
@@ -111,7 +112,12 @@ def generate_evidence_bundle(
     approval = reports_ops.approval_report(reader, period_start, period_end)
     exceptions = reports_ops.exceptions_report(reader, period_start, period_end)
 
-    ordered, scan_truncated = _ordered_events(reader, period_start, period_end)
+    ordered, scan_truncated, reads = _ordered_events(reader, period_start, period_end)
+    failed = sorted({
+        name for report in (coverage, approval, exceptions, reads)
+        for name in report["failedSources"]
+    })
+    source_info = {"sourcesComplete": not failed, "failedSources": failed}
     records = [norm_event(e) for e in ordered]
     chained = hashchain.chain(records)
 
@@ -123,6 +129,7 @@ def generate_evidence_bundle(
         "organization": config.organization,
         "period": {"start": period_start, "end": period_end},
         "sources": _source_manifest(reader),
+        **source_info,
         "recordCount": chained["count"],
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
@@ -150,7 +157,7 @@ def generate_evidence_bundle(
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), "utf-8")
 
-    return {"action": "generate_evidence_bundle", "bundlePath": str(path),
+    return {**source_info, "action": "generate_evidence_bundle", "bundlePath": str(path),
             "framework": framework.lower(), "recordCount": chained["count"],
             "scanLimit": SCAN_LIMIT, "scanTruncated": scan_truncated,
             "chainHead": chained["head"], "signed": bool(seal["signature"]),
@@ -290,6 +297,7 @@ def oscal_assessment_results(bundle_path: str) -> dict:
             "notSatisfied": len(findings) - len(satisfied),
             "satisfiedOnPartialEvidence": sum(1 for f in satisfied if _partial(f)),
             "scanTruncated": bool(seal.get("scanTruncated")),
+            "sourcesComplete": seal.get("sourcesComplete"),
             "catalogResolved": False,
             "chainHead": s(seal.get("chainHead"), 64),
         },
@@ -329,6 +337,8 @@ def _to_markdown(bundle: dict) -> str:
         "| Control | Title | Strength | Evidence | Covered | Gap |",
         "|---|---|---|--:|:--:|---|",
     ]
+    if seal.get("sourcesComplete") is False:
+        lines.insert(2, "**INCOMPLETE: one or more audit sources failed during collection.**")
     for c in cov.get("controls", []):
         lines.append(
             f"| {c['controlId']} | {c['title']} | {c['strength']} | {c['evidenceCount']} | "
@@ -343,11 +353,12 @@ def _to_markdown(bundle: dict) -> str:
 
 def _to_csv(bundle: dict) -> str:
     header = "controlId,title,strength,evidenceCount,covered,gap"
-    rows = [header]
+    partial = bundle.get("seal", {}).get("sourcesComplete") is False
+    rows = [header + (",sourcesComplete" if partial else "")]
     for c in bundle.get("coverage", {}).get("controls", []):
         gap = (c.get("gap") or "").replace(",", ";").replace("\n", " ")
         rows.append(f"{c['controlId']},{c['title']},{c['strength']},"
-                    f"{c['evidenceCount']},{c['covered']},{gap}")
+                    f"{c['evidenceCount']},{c['covered']},{gap}" + (",False" if partial else ""))
     return "\n".join(rows)
 
 

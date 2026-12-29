@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from compliance_aiops.frameworks import SELECTORS
-from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan
+from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan, source_status
 
 
 def list_sources(reader: Any) -> list[dict]:
@@ -39,19 +39,22 @@ def query_events(
         # population: filtering only the first limit+1 rows reported a handful
         # of matches as complete while older matches sat beyond the window.
         rows, scan_truncated = scan(reader, **filters)
+        status_info = source_status(rows)
         rows = [r for r in rows if sel(r)]
     else:
         # One row past the limit is fetched so `truncated` is measured rather
         # than guessed from the count happening to equal the limit.
         rows = reader.query(limit=requested + 1, **filters)
+        status_info = source_status(rows)
     kept = rows[:requested]
     if len(rows) > requested:
         truncated: bool | None = True
-    elif scan_truncated:
+    elif scan_truncated or not status_info["sourcesComplete"]:
         truncated = None  # the scan stopped at its cap: more matches may exist
     else:
         truncated = False
     return {
+        **status_info,
         "events": [norm_event(r) for r in kept],
         "count": len(kept),
         "returned": len(kept),
@@ -76,6 +79,7 @@ def activity_timeline(reader: Any, since: str | None = None, until: str | None =
     series = [{"bucket": k, "count": v} for k, v in sorted(buckets.items())]
     return {
         "bucket": bucket,
+        **source_status(rows),
         "total": len(rows),
         "series": series,
         "scanLimit": SCAN_LIMIT,

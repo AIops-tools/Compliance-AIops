@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.15.4 — 2026-12-29
+
+- Track read failures per SQLite query through events, reports, bundles and exports. Preserve usable evidence from other sources. Failed reads cannot attest to a contiguous or empty history.
+
 ## v0.15.3 — 2026-12-29
 
 - Add bounded `secret set --stdin` input, retain hidden prompts and legacy `--value` compatibility, and warn about command-line exposure on stderr. Reject invalid or conflicting stdin before unlocking the credential store.

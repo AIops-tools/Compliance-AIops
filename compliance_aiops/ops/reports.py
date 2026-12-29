@@ -20,6 +20,7 @@ from compliance_aiops.ops._util import (
     is_write,
     norm_event,
     scan,
+    source_status,
 )
 
 
@@ -45,6 +46,7 @@ def approval_report(reader: Any, since: str | None = None, until: str | None = N
         "truncated": len(ops) > ops_limit,
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
+        **source_status(events),
     }
 
 
@@ -68,4 +70,5 @@ def exceptions_report(reader: Any, since: str | None = None,
         "truncated": len(hits) > limit,
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
+        **source_status(events),
     }

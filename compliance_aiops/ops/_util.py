@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from compliance_aiops.connection import AuditRows
 from compliance_aiops.governance import opt_str, sanitize
 
 # Statuses where the governance layer BLOCKED an action — evidence that policy /
@@ -126,5 +127,11 @@ def scan(reader: Any, **filters: Any) -> tuple[list[dict], bool]:
     """
     rows = reader.query(limit=SCAN_LIMIT + 1, **filters)
     if len(rows) > SCAN_LIMIT:
-        return rows[:SCAN_LIMIT], True
+        return AuditRows(rows[:SCAN_LIMIT], list(getattr(rows, "failed_sources", ()))), True
     return rows, False
+
+
+def source_status(rows: list[dict]) -> dict:
+    """Independent of the row cap and of any earlier or later COUNT probe."""
+    failed = [s(name, 64) for name in getattr(rows, "failed_sources", ())]
+    return {"sourcesComplete": not failed, "failedSources": failed}

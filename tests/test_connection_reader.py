@@ -12,6 +12,8 @@ import sqlite3
 
 import pytest
 
+from compliance_aiops.connection import ComplianceError
+
 pytestmark = pytest.mark.unit
 
 
@@ -55,7 +57,8 @@ def test_source_filter_and_missing_source_skipped(tmp_path):
     reader = AuditReader([AuditSource(name="a", path=a), AuditSource(name="m", path=missing)])
     assert [r["source"] for r in reader.query()] == ["a"]  # missing skipped
     assert reader.query(source="a")  # source filter selects only a
-    assert reader.query(source="m") == []  # filter to the missing source → empty
+    with pytest.raises(ComplianceError):
+        reader.query(source="m")
     assert not missing.exists()  # never created by a read
 
 
@@ -87,7 +90,8 @@ def test_ordered_ids_and_gap_helpers(tmp_path):
     )
     reader = AuditReader([AuditSource(name="a", path=db)])
     assert reader.ordered_ids("a") == [1, 2, 5]
-    assert reader.ordered_ids("nope") == []  # unknown source → empty, no raise
+    with pytest.raises(ComplianceError):
+        reader.ordered_ids("nope")
 
 
 def test_query_readonly_mode_rejects_writes_to_source(tmp_path):

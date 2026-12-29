@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from compliance_aiops import frameworks as fw
-from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan
+from compliance_aiops.ops._util import SCAN_LIMIT, norm_event, s, scan, source_status
 
 
 def _events(reader: Any, since: str | None, until: str | None) -> tuple[list[dict], bool]:
@@ -55,6 +55,7 @@ def coverage_summary(reader: Any, framework: str, since: str | None = None,
         "eventsScanned": len(events),
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
+        **source_status(events),
         "unapprovedWrites": _unapproved_summary(unapproved),
         "controls": rows,
     }
@@ -113,6 +114,7 @@ def control_evidence(reader: Any, framework: str, control_id: str,
         "truncated": len(evidence) > requested,
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
+        **source_status(events),
         "reproduceWith": f"query_audit_events(selector='{control.selector}', "
                          f"since={since!r}, until={until!r})",
     }
@@ -146,6 +148,7 @@ def gap_analysis(reader: Any, framework: str, since: str | None = None,
         "findings": gaps,
         "scanLimit": SCAN_LIMIT,
         "scanTruncated": scan_truncated,
+        **source_status(events),
         "unapprovedWrites": _unapproved_summary(unapproved),
         "note": "Audit trails evidence OPERATING effectiveness strongly and control "
                 "DESIGN/configuration only partially — pair partial controls with "

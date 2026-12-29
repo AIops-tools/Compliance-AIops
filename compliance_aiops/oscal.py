@@ -354,6 +354,8 @@ def to_assessment_results(
         "each finding as target.title and a framework-control-id prop. They are "
         "NOT resolved against an imported OSCAL catalog — a consumer must map them.",
     ]
+    if seal.get("sourcesComplete") is False:
+        caveats.insert(0, "POPULATION INCOMPLETE. One or more audit sources could not be read.")
     if truncated:
         caveats.insert(
             0,

@@ -90,5 +90,7 @@ def verify_bundle(bundle_path: str) -> dict:
         # Carried through from the seal: an intact chain over a capped scan is
         # still only evidence about that slice.
         "scanTruncated": seal.get("scanTruncated"),
+        "sourcesComplete": seal.get("sourcesComplete"),
+        "failedSources": seal.get("failedSources"),
         "verdict": "intact" if head_matches else "TAMPERED_OR_MODIFIED",
     }
