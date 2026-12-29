@@ -175,7 +175,10 @@ def test_reader_readonly_never_writes(tmp_path):
     from compliance_aiops.connection import AuditReader
 
     missing = tmp_path / "nope.db"
-    AuditReader([AuditSource(name="x", path=missing)]).query()
+    from compliance_aiops.connection import ComplianceError
+
+    with pytest.raises(ComplianceError, match="No readable"):
+        AuditReader([AuditSource(name="x", path=missing)]).query()
     assert not missing.exists()  # a missing source is skipped, never created
 
 
